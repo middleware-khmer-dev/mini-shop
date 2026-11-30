@@ -12,7 +12,7 @@ The shop's API and admin page. It replaces the old Cloudflare Workers (`api-work
 | `POST /orders/<id>/qr` | the customer's device | a new QR for an unpaid QR / deposit order whose code expired (same order, same amount); needs the token |
 | `POST /invoice`, `GET /invoice/<id>.pdf` | the shop app | temporary invoice PDFs so Telegram can download them (deleted after 1 hour) |
 | `POST /tickets`, `GET /tickets/<id>` | the shop app | report a problem (only from the shop's own website); read the replies with the ticket's token |
-| `/admin` | admin | the admin page (password): products, pictures, orders, support tickets, stores & domains, settings |
+| `/admin` | admin | the admin page (password): Store Menu (products, orders, customers, reports), support tickets, stores & domains, settings |
 
 The business rules (the server prices every order itself, cash only within the radius, delivery fee by distance, 50 % deposit, order statuses) are unchanged; they live in `app/logic.py`. Keep `DEPOSIT_PERCENT` there in step with `native/src/data/shop.ts`.
 

@@ -24,7 +24,8 @@ button{font:inherit;cursor:pointer}svg{flex:none}
 #tabs{position:fixed;left:12px;right:12px;bottom:calc(var(--bot) + 8px);z-index:30;display:flex;padding:4px;background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border:1px solid var(--line);border-radius:999px;box-shadow:0 8px 24px rgba(20,20,31,.18)}
 .tab{position:relative;flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;border:0;background:none;color:var(--soft);padding:5px 0;border-radius:999px;font-size:10px;font-weight:600}
 .tab.on{color:#fff;background:var(--ink)}
-.tab{min-width:0}.tab span:not(.nbadge){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tabs{overflow-x:auto;scrollbar-width:none}#tabs::-webkit-scrollbar{display:none}
+.tab{min-width:0;flex:0 0 76px}.tab span:not(.nbadge){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:380px){.tab{font-size:9px}}
 .brandm{display:flex;align-items:center;gap:8px;font-weight:800;font-size:16px}
 .logo{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#7c6cf0,#c084fc);color:#fff;display:grid;place-items:center;font-size:17px;box-shadow:0 4px 12px rgba(124,108,240,.4)}

@@ -7,7 +7,7 @@
   var products = [], orders = [], ordersLoaded = false, loginAttempt = false;
   var tickets = [], ticketsLoaded = false, stores = [], domains = [];
   var PER = 10;
-  var S = { products: { q: "", cat: "", sort: "name", page: 1 }, orders: { q: "", status: "", sort: "new", page: 1 }, tickets: { q: "", status: "active", page: 1 } };
+  var S = { products: { q: "", cat: "", sort: "name", page: 1 }, orders: { q: "", status: "", sort: "new", page: 1 }, tickets: { q: "", status: "active", page: 1 }, customers: { q: "", page: 1 }, reports: { range: "30", from: "", to: "" } };
   var STATUSES = ["pending", "confirmed", "shipped", "delivered", "cancelled"];
   var FLOW = ["pending", "confirmed", "shipped", "delivered"];
   var METHODS = { cod: "Cash on delivery", khqr: "QR payment", deposit: "50% deposit" };
@@ -57,7 +57,10 @@
     ticket: "M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7z M14 5v14",
     globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M2 12h20 M12 2a15 15 0 0 1 0 20 M12 2a15 15 0 0 0 0 20",
     lock: "M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4",
-    send: "M22 2L11 13 M22 2l-7 20-4-9-9-4z"
+    send: "M22 2L11 13 M22 2l-7 20-4-9-9-4z",
+    users: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M23 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75",
+    chart: "M18 20V10 M12 20V4 M6 20v-6",
+    download: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3"
   };
   function icon(name, size) {
     var s = document.createElementNS(NS, "svg");
@@ -198,8 +201,10 @@
   // ---------- chrome: sidebar (desktop), top bar, bottom tabs (phone) ----------
   var NAV = [
     ["dashboard", "grid", "Dashboard", "Overview", function () { viewDashboard(); }],
-    ["products", "box", "Products", "Catalog", function () { viewProducts(); }],
-    ["orders", "bag", "Orders", "Sales", function () { viewOrders(); }],
+    ["products", "box", "Products", "Store Menu", function () { viewProducts(); }],
+    ["orders", "bag", "Orders", "Store Menu", function () { viewOrders(); }],
+    ["customers", "users", "Customers", "Store Menu", function () { viewCustomers(); }],
+    ["reports", "chart", "Reports", "Store Menu", function () { viewReports(); }],
     ["tickets", "ticket", "Support tickets", "Service", function () { viewTickets(); }, "Tickets"],
     ["stores", "globe", "Stores & domains", "Service", function () { viewStores(); }, "Domains"],
     ["settings", "sliders", "Settings", "System", function () { viewSettings(); }]
@@ -769,6 +774,149 @@
     ]);
   }
 
+
+  // ---------- customers (built from the orders) ----------
+  function customerList() {
+    var map = {};
+    orders.forEach(function (o) {
+      var key = String(o.customer.phone || "").replace(/\D/g, "") || "n:" + String(o.customer.name || "?").toLowerCase();
+      var c = map[key] || (map[key] = { name: o.customer.name, phone: o.customer.phone, orders: 0, spent: 0, last: "", payments: {} });
+      c.orders++;
+      if (o.status !== "cancelled") c.spent += o.total;
+      c.payments[o.payMethod] = 1;
+      if (o.createdAt > c.last) { c.last = o.createdAt; c.name = o.customer.name || c.name; c.phone = o.customer.phone || c.phone; }
+    });
+    return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return a.last < b.last ? 1 : -1; });
+  }
+  function viewCustomers() {
+    chrome("customers", [["Customers"]], function () { loadOrders().then(viewCustomers).catch(function (e) { say("Could not load orders: " + e.message); }); });
+    setBack(null); clear();
+    var st = S.customers;
+    app.appendChild(header("Customers", "Everyone who ordered. Customers never log in: this list comes from the name and phone on their orders."));
+    var holder = el("div", {}, [skeleton(6)]);
+    app.appendChild(holder);
+    (ordersLoaded ? Promise.resolve(orders) : loadOrders()).then(function () { wipe(holder); build(); })
+      .catch(function (e) { wipe(holder); holder.appendChild(el("div", { class: "card" }, [empty("alert", "Could not load orders", e.message)])); });
+    function build() {
+      var all = customerList();
+      function kpi(cls, ic, label, value, sub) { return el("div", { class: "card kpi" }, [el("div", { class: "bub " + cls }, [icon(ic, 22)]), el("div", {}, [el("div", { class: "lb", text: label }), el("div", { class: "vl", text: value }), el("div", { class: "sb", text: sub })])]); }
+      var repeat = all.filter(function (c) { return c.orders > 1; }).length, spent = all.reduce(function (a, c) { return a + c.spent; }, 0);
+      holder.appendChild(el("div", { class: "kpis" }, [
+        kpi("v", "users", "Customers", String(all.length), "from " + orders.length + " orders"),
+        kpi("g", "refresh", "Came back", String(repeat), "ordered more than once"),
+        kpi("b", "dollar", "Total spent", money(spent), "cancelled orders excluded"),
+        kpi("a", "dollar", "Average per customer", money(all.length ? spent / all.length : 0), "")
+      ]));
+      var card = el("div", { class: "card flush" }), listBox = el("div", {});
+      function rows() {
+        wipe(listBox);
+        var q = st.q.trim().toLowerCase();
+        var list = all.filter(function (c) { return !q || ((c.name || "") + " " + (c.phone || "")).toLowerCase().indexOf(q) >= 0; });
+        var pages = Math.max(1, Math.ceil(list.length / PER)); if (st.page > pages) st.page = pages;
+        if (!list.length) { listBox.appendChild(empty("users", all.length ? "No matching customers" : "No customers yet", all.length ? "Try another name or phone number." : "Customers appear here after their first order.")); return; }
+        listBox.appendChild(table([
+          { label: "Customer", cls: "first", cell: function (c) { return el("div", {}, [el("div", { class: "strong", text: c.name || "—" }), el("div", { class: "muted small", text: c.phone || "" })]); } },
+          { label: "Orders", cls: "r", cell: function (c) { return String(c.orders); } },
+          { label: "Spent", cls: "r", cell: function (c) { return el("span", { class: "strong", text: money(c.spent) }); } },
+          { label: "Pays by", cell: function (c) { return el("span", { class: "muted small", text: Object.keys(c.payments).map(function (m) { return METHODS[m] || m; }).join(", ") }); } },
+          { label: "Last order", cell: function (c) { return el("span", { class: "muted", text: ago(c.last) }); } },
+          { cls: "act", label: "Actions", cell: function (c) { return btn("Orders", "ghost sm", null, function (e) { e.stopPropagation(); showOrdersOf(c); }); } }
+        ], list.slice((st.page - 1) * PER, st.page * PER), showOrdersOf));
+        listBox.appendChild(pager(list.length, st.page, function (p) { st.page = p; rows(); }));
+      }
+      function showOrdersOf(c) { S.orders.q = c.phone || c.name || ""; S.orders.status = ""; S.orders.page = 1; viewOrders(); }
+      card.appendChild(el("div", { class: "toolbar" }, [searchBox(st.q, "Search name or phone", function (v) { st.q = v; st.page = 1; rows(); })]));
+      card.appendChild(listBox); rows();
+      holder.appendChild(card);
+      if (orders.length >= 200) holder.appendChild(el("p", { class: "muted small", text: "Based on the latest 200 orders." }));
+    }
+  }
+
+  // ---------- reports (built from the orders) ----------
+  function reportRange() {
+    var r = S.reports, day0 = new Date(); day0.setHours(0, 0, 0, 0);
+    var from = new Date(day0), to = new Date(day0.getTime() + 864e5 - 1), label;
+    if (r.range === "today") label = "Today";
+    else if (r.range === "month") { from.setDate(1); label = "This month"; }
+    else if (r.range === "lastmonth") { from.setDate(1); from.setMonth(from.getMonth() - 1); to = new Date(new Date(day0).setDate(1) - 1); label = "Last month"; }
+    else if (r.range === "year") { from.setMonth(0, 1); label = "This year"; }
+    else if (r.range === "custom") {
+      from = r.from ? new Date(r.from + "T00:00") : new Date(day0.getTime() - 29 * 864e5);
+      to = new Date((r.to ? new Date(r.to + "T00:00") : day0).getTime() + 864e5 - 1);
+      if (to < from) { var x = from; from = new Date(new Date(to).setHours(0, 0, 0, 0)); to = new Date(x.getTime() + 864e5 - 1); }
+      label = from.toLocaleDateString() + " – " + to.toLocaleDateString();
+    } else { var n = +r.range || 30; from = new Date(day0.getTime() - (n - 1) * 864e5); label = "Last " + n + " days"; }
+    return { from: from, to: to, label: label };
+  }
+  function viewReports() {
+    chrome("reports", [["Reports"]], function () { loadOrders().then(viewReports).catch(function (e) { say("Could not load orders: " + e.message); }); });
+    setBack(null); clear();
+    var holder = el("div", {}, [skeleton(6)]);
+    var csvBtn = btn("Export CSV", "ghost", "download", function () { exportCsv(); });
+    app.appendChild(header("Reports", "Sales for the dates you pick.", [csvBtn]));
+    app.appendChild(holder);
+    var R, list;
+    (ordersLoaded ? Promise.resolve(orders) : loadOrders()).then(function () { wipe(holder); build(); })
+      .catch(function (e) { wipe(holder); holder.appendChild(el("div", { class: "card" }, [empty("alert", "Could not load orders", e.message)])); });
+    function exportCsv() {
+      var q = function (v) { return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; };
+      var rows = [["Order", "Date", "Customer", "Phone", "Payment", "Status", "Total USD", "Received USD"]].concat(list.map(function (o) { return [o.id, o.createdAt, o.customer.name, o.customer.phone, METHODS[o.payMethod] || o.payMethod, o.status, o.total.toFixed(2), o.paid.toFixed(2)]; }));
+      var a = el("a", { href: URL.createObjectURL(new Blob(["﻿" + rows.map(function (r) { return r.map(q).join(","); }).join("\n")], { type: "text/csv" })), download: "orders-" + dayIso(R.from) + "-to-" + dayIso(R.to) + ".csv" });
+      document.body.appendChild(a); a.click(); a.remove(); say("CSV downloaded", true);
+    }
+    function dayIso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+    function build() {
+      R = reportRange();
+      list = orders.filter(function (o) { var t = new Date(o.createdAt); return t >= R.from && t <= R.to; });
+      var live = list.filter(function (o) { return o.status !== "cancelled"; });
+      var rev = live.reduce(function (a, o) { return a + o.total; }, 0), got = live.reduce(function (a, o) { return a + o.paid; }, 0);
+      csvBtn.disabled = !list.length;
+      var r = S.reports;
+      var pick = el("div", { class: "row wrap", style: "gap:8px" }, [select([["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["month", "This month"], ["lastmonth", "Last month"], ["year", "This year"], ["custom", "Custom dates…"]], r.range, function (v) { r.range = v; viewReports(); }, "Date range")]);
+      if (r.range === "custom") {
+        [["From", "from", dayIso(new Date(Date.now() - 29 * 864e5))], ["To", "to", dayIso(new Date())]].forEach(function (f) {
+          var inp = el("input", { type: "date", style: "width:auto;min-height:40px", "aria-label": f[0], max: dayIso(new Date()) }); inp.value = r[f[1]] || f[2];
+          inp.addEventListener("change", function () { r[f[1]] = inp.value; viewReports(); });
+          pick.appendChild(el("label", { class: "row", style: "gap:6px" }, [el("span", { class: "muted small", text: f[0] }), inp]));
+        });
+      }
+      function kpi(cls, ic, label, value, sub) { return el("div", { class: "card kpi" }, [el("div", { class: "bub " + cls }, [icon(ic, 22)]), el("div", {}, [el("div", { class: "lb", text: label }), el("div", { class: "vl", text: value }), el("div", { class: "sb", text: sub })])]); }
+      holder.appendChild(el("div", { class: "card" }, [pick, el("div", { class: "muted small", style: "margin-top:8px", text: "Showing " + R.label })]));
+      holder.appendChild(el("div", { class: "kpis" }, [
+        kpi("v", "dollar", "Revenue", money(rev), "cancelled orders excluded"),
+        kpi("g", "check", "Received", money(got), money(Math.max(0, rev - got)) + " still due"),
+        kpi("b", "bag", "Orders", String(list.length), (list.length - live.length) + " cancelled"),
+        kpi("a", "chart", "Average order", money(live.length ? rev / live.length : 0), "")
+      ]));
+      // revenue per day (per month when the range is long)
+      var days = Math.round((R.to - R.from + 1) / 864e5), bars = [], byKey = {};
+      live.forEach(function (o) { var d = new Date(o.createdAt), k = days > 62 ? d.getFullYear() + "-" + d.getMonth() : dayIso(d); byKey[k] = (byKey[k] || 0) + o.total; });
+      if (days <= 62) { for (var i = 0; i < days; i++) { var d = new Date(R.from.getTime() + i * 864e5); bars.push([String(d.getDate()), byKey[dayIso(d)] || 0, d.toLocaleDateString()]); } }
+      else { var seen = {}; for (var t = R.from.getTime(); t <= R.to.getTime(); t += 864e5) { var dd = new Date(t), k = dd.getFullYear() + "-" + dd.getMonth(); if (!seen[k]) { seen[k] = 1; bars.push([dd.toLocaleString(undefined, { month: "short" }), byKey[k] || 0, dd.toLocaleString(undefined, { month: "long", year: "numeric" })]); } } }
+      var mx = Math.max.apply(null, bars.map(function (b) { return b[1]; }).concat([1]));
+      var chart = el("div", { style: "display:flex;align-items:flex-end;gap:" + (bars.length > 20 ? 2 : 8) + "px;height:170px;padding-top:8px", role: "img", "aria-label": "Revenue chart" }, bars.map(function (b) {
+        return el("div", { title: b[2] + ": " + money(b[1]), style: "flex:1;min-width:0;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px" }, [
+          el("div", { style: "width:100%;max-width:40px;border-radius:5px 5px 0 0;background:linear-gradient(#a78bfa,#7c6cf0);height:" + Math.max(2, b[1] / mx * 130) + "px" }),
+          bars.length <= 14 || bars.length > 31 ? el("span", { class: "muted", style: "font-size:11px", text: b[0] }) : null]);
+      }));
+      holder.appendChild(el("div", { class: "card" }, [el("div", { class: "ch" }, [el("h2", { text: "Revenue over time" })]), chart]));
+      // top products and payment methods
+      var prod = {}; live.forEach(function (o) { o.items.forEach(function (i) { var p = prod[i.name] || (prod[i.name] = { name: i.name, qty: 0, rev: 0 }); p.qty += i.qty; p.rev += i.qty * i.price; }); });
+      var top = Object.keys(prod).map(function (k) { return prod[k]; }).sort(function (a, b) { return b.rev - a.rev; }).slice(0, 8);
+      var pay = {}; live.forEach(function (o) { var p = pay[o.payMethod] || (pay[o.payMethod] = { n: 0, rev: 0 }); p.n++; p.rev += o.total; });
+      var topCard = el("div", { class: "card flush" }, [el("div", { class: "ch", style: "padding:16px 16px 0" }, [el("h2", { text: "Top products" })]),
+        top.length ? table([
+          { label: "Product", cls: "first", cell: function (p) { return el("span", { class: "strong", text: p.name }); } },
+          { label: "Sold", cls: "r", cell: function (p) { return String(p.qty); } },
+          { label: "Revenue", cls: "r", cell: function (p) { return el("span", { class: "strong", text: money(p.rev) }); } },
+          { label: "Share", cell: function (p) { var pc = rev ? p.rev / rev * 100 : 0; return el("div", { class: "row", style: "gap:6px;min-width:120px" }, [el("div", { class: "bar grow", style: "margin:0" }, [el("i", { style: "width:" + pc + "%" })]), el("span", { class: "muted small", text: pc.toFixed(0) + "%" })]); } }
+        ], top) : empty("box", "No sales in this period", "Try a longer date range.")]);
+      var legend = el("div", { class: "legend" }, Object.keys(pay).map(function (k) { return el("div", { class: "row" }, [el("span", { text: (METHODS[k] || k) + " · " + pay[k].n + (pay[k].n === 1 ? " order" : " orders") }), el("b", { text: money(pay[k].rev) })]); }));
+      var payCard = el("div", { class: "card" }, [el("div", { class: "ch" }, [el("h2", { text: "By payment method" })]), Object.keys(pay).length ? legend : el("div", { class: "muted", text: "No sales in this period." })]);
+      holder.appendChild(el("div", { class: "dgrid" }, [topCard, payCard]));
+      holder.appendChild(el("p", { class: "muted small", text: "Revenue = value of orders that were not cancelled." + (orders.length >= 200 ? " Based on the latest 200 orders." : "") }));
+    }
+  }
 
   // ---------- support tickets ----------
   var TSTAT = { open: ["open", "Open"], pending: ["waiting", "Pending"], closed: ["closed", "Closed"] };
