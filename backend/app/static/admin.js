@@ -5,8 +5,9 @@
   var app = $("app"), side = $("side"), top = $("top"), tabs = $("tabs"), toastEl = $("toast"), modalEl = $("modal");
   var password = sessionStorage.getItem("ms_admin") || "";
   var products = [], orders = [], ordersLoaded = false, loginAttempt = false;
+  var tickets = [], ticketsLoaded = false, stores = [], domains = [];
   var PER = 10;
-  var S = { products: { q: "", cat: "", sort: "name", page: 1 }, orders: { q: "", status: "", sort: "new", page: 1 } };
+  var S = { products: { q: "", cat: "", sort: "name", page: 1 }, orders: { q: "", status: "", sort: "new", page: 1 }, tickets: { q: "", status: "active", page: 1 } };
   var STATUSES = ["pending", "confirmed", "shipped", "delivered", "cancelled"];
   var FLOW = ["pending", "confirmed", "shipped", "delivered"];
   var METHODS = { cod: "Cash on delivery", khqr: "QR payment", deposit: "50% deposit" };
@@ -52,7 +53,11 @@
     dollar: "M12 1v22 M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6",
     phone: "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z",
     alert: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01",
-    star: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
+    star: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z",
+    ticket: "M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7z M14 5v14",
+    globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M2 12h20 M12 2a15 15 0 0 1 0 20 M12 2a15 15 0 0 0 0 20",
+    lock: "M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4",
+    send: "M22 2L11 13 M22 2l-7 20-4-9-9-4z"
   };
   function icon(name, size) {
     var s = document.createElementNS(NS, "svg");
@@ -67,6 +72,14 @@
   }
   function money(n) { return "$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+  function ago(iso) {
+    var s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (isNaN(s)) return "";
+    if (s < 60) return "just now";
+    var m = Math.floor(s / 60); if (m < 60) return m + " min ago";
+    var h = Math.floor(m / 60); if (h < 24) return h + " h ago";
+    var d = Math.floor(h / 24); return d < 30 ? d + " d ago" : when(iso);
+  }
   function when(iso) { var d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); }
   function dayKey(d) { return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
   function clear() { while (app.firstChild) app.removeChild(app.firstChild); }
@@ -168,16 +181,18 @@
   function bootLoad() {
     loginAttempt = true;
     function settle(p) { return p.then(function (v) { return { v: v }; }, function (e) { return { e: e }; }); }
-    return Promise.all([settle(loadProducts()), settle(loadOrders())]).then(function (r) {
+    return Promise.all([settle(loadProducts()), settle(loadOrders()), settle(loadTickets())]).then(function (r) {
       loginAttempt = false;
-      if (r[0].e) throw r[0].e; // products are required; orders may fail without blocking
+      if (r[0].e) throw r[0].e; // products are required; orders and tickets may fail without blocking
     });
   }
   function pendingCount() { return orders.filter(function (o) { return o.status === "pending"; }).length; }
+  function openTicketCount() { return tickets.filter(function (t) { return t.status === "open"; }).length; }
   function badge() {
-    var n = pendingCount();
-    Array.prototype.forEach.call(document.querySelectorAll(".nbadge"), function (b) { b.textContent = n; b.style.display = n ? "" : "none"; });
+    var counts = { orders: pendingCount(), tickets: openTicketCount() };
+    Array.prototype.forEach.call(document.querySelectorAll(".nbadge"), function (b) { var n = counts[b.getAttribute("data-for")] || 0; b.textContent = n; b.style.display = n ? "" : "none"; });
   }
+  function loadTickets() { return api("GET", "/tickets").then(function (l) { tickets = l; ticketsLoaded = true; badge(); return l; }); }
   function replaceOrder(u) { orders = orders.map(function (o) { return o.id === u.id ? u : o; }); }
 
   // ---------- chrome: sidebar (desktop), top bar, bottom tabs (phone) ----------
@@ -185,6 +200,8 @@
     ["dashboard", "grid", "Dashboard", "Overview", function () { viewDashboard(); }],
     ["products", "box", "Products", "Catalog", function () { viewProducts(); }],
     ["orders", "bag", "Orders", "Sales", function () { viewOrders(); }],
+    ["tickets", "ticket", "Support tickets", "Service", function () { viewTickets(); }, "Tickets"],
+    ["stores", "globe", "Stores & domains", "Service", function () { viewStores(); }, "Domains"],
     ["settings", "sliders", "Settings", "System", function () { viewSettings(); }]
   ];
   function chrome(active, crumbs, refresh) {
@@ -197,9 +214,9 @@
     NAV.forEach(function (n) {
       if (n[3] !== group) { group = n[3]; side.appendChild(el("div", { class: "sgroup", text: group })); }
       var on = n[0] === active ? " on" : "";
-      var b = el("button", { class: "nav" + on, onclick: n[4] }, [icon(n[1], 18), el("span", { text: n[2] }), n[0] === "orders" ? el("span", { class: "nbadge", style: "display:none" }) : null]);
-      side.appendChild(b);
-      tabs.appendChild(el("button", { class: "tab" + on, onclick: n[4], "aria-label": n[2] }, [icon(n[1], 18), el("span", { text: n[2] }), n[0] === "orders" ? el("span", { class: "nbadge", style: "display:none" }) : null]));
+      function nb() { return n[0] === "orders" || n[0] === "tickets" ? el("span", { class: "nbadge", "data-for": n[0], style: "display:none" }) : null; }
+      side.appendChild(el("button", { class: "nav" + on, onclick: n[4] }, [icon(n[1], 18), el("span", { text: n[2] }), nb()]));
+      tabs.appendChild(el("button", { class: "tab" + on, onclick: n[4], "aria-label": n[2] }, [icon(n[1], 18), el("span", { text: n[5] || n[2] }), nb()]));
     });
     side.appendChild(el("div", { class: "sp" }));
     side.appendChild(el("div", { class: "user" }, [el("div", { class: "avatar", text: "A" }), el("div", { class: "grow" }, [el("b", { text: "Administrator" }), el("small", { text: "Shop owner" })]), btn("", "ghost ic", "logout", function () { signOut(); }, "Sign out")]));
@@ -287,7 +304,7 @@
 
   // ---------- login ----------
   function signOut(note) {
-    sessionStorage.removeItem("ms_admin"); password = ""; orders = []; ordersLoaded = false;
+    sessionStorage.removeItem("ms_admin"); password = ""; orders = []; ordersLoaded = false; tickets = []; ticketsLoaded = false;
     viewLogin(note);
   }
   function viewLogin(note) {
@@ -389,6 +406,8 @@
     if (pending) items.push(todo("a", "clock", pending + " order(s) waiting for confirmation", "Review", function () { S.orders.status = "pending"; S.orders.page = 1; viewOrders(); }));
     if (deposits.length) items.push(todo("r", "dollar", deposits.length + " deposit(s) not received yet", "Check", function () { S.orders.status = ""; S.orders.q = ""; viewOrders(); }));
     if (noPic.length) items.push(todo("b", "image", noPic.length + " product(s) without pictures", "Fix", function () { S.products.q = ""; S.products.cat = ""; viewProducts(); }));
+    var openT = openTicketCount();
+    if (openT) items.push(todo("r", "ticket", openT + " support ticket(s) waiting for an answer", "Reply", function () { S.tickets.status = "open"; S.tickets.page = 1; viewTickets(); }));
     var todoCard = el("div", { class: "card" }, [el("div", { class: "ch" }, [el("h2", { text: "Needs attention" })])].concat(items.length ? items : [el("div", { class: "muted", text: "Nothing to do. You are all caught up ✨" })]));
 
     wrap.appendChild(el("div", { class: "dgrid" }, [chartCard, el("div", {}, [statusCard, todoCard])]));
@@ -748,6 +767,225 @@
           el("div", { class: "muted small", style: "margin-bottom:12px", text: "The picture customers pay to (your bank's KHQR)." }), preview, file])
       ])
     ]);
+  }
+
+
+  // ---------- support tickets ----------
+  var TSTAT = { open: ["open", "Open"], pending: ["waiting", "Pending"], closed: ["closed", "Closed"] };
+  function tchip(st) { return chip(TSTAT[st][0], TSTAT[st][1]); }
+  function openOrder(id) {
+    (ordersLoaded ? Promise.resolve(orders) : loadOrders()).then(function () {
+      var o = orders.filter(function (x) { return x.id === id; })[0];
+      if (o) viewOrder(o); else say("Order " + id + " was not found");
+    }).catch(function (e) { say("Could not load orders: " + e.message); });
+  }
+  function viewTickets() {
+    chrome("tickets", [["Support tickets"]], function () { loadTickets().then(viewTickets).catch(function (e) { say("Could not load tickets: " + e.message); }); });
+    setBack(null); clear();
+    var st = S.tickets;
+    app.appendChild(header("Support tickets", "Help requests and problem reports from customers."));
+    var holder = el("div", {}, [skeleton(6)]);
+    app.appendChild(holder);
+    (ticketsLoaded ? Promise.resolve(tickets) : loadTickets()).then(function () { wipe(holder); build(); })
+      .catch(function (e) { wipe(holder); holder.appendChild(el("div", { class: "card" }, [empty("alert", "Could not load tickets", e.message)])); });
+    function build() {
+      var card = el("div", { class: "card flush" }), segBox = el("div", {}), listBox = el("div", {});
+      var FILTERS = [["active", "Not closed"], ["open", "Open"], ["pending", "Pending"], ["closed", "Closed"], ["all", "All"]];
+      function match(t, k) { return k === "all" || (k === "active" ? t.status !== "closed" : t.status === k); }
+      function segs() {
+        wipe(segBox);
+        var s = el("div", { class: "seg" });
+        FILTERS.forEach(function (f) {
+          var n = tickets.filter(function (t) { return match(t, f[0]); }).length;
+          s.appendChild(el("button", { class: f[0] === st.status ? "on" : "", onclick: function () { st.status = f[0]; st.page = 1; segs(); rows(); } }, [f[1], el("i", { text: String(n) })]));
+        });
+        segBox.appendChild(s);
+      }
+      function rows() {
+        wipe(listBox);
+        var q = st.q.trim().toLowerCase().replace(/^#/, "");
+        var list = tickets.filter(function (t) {
+          return match(t, st.status) && (!q || (t.no + " " + t.subject + " " + t.name + " " + t.phone + " " + t.orderId).toLowerCase().indexOf(q) >= 0);
+        });
+        var pages = Math.max(1, Math.ceil(list.length / PER)); if (st.page > pages) st.page = pages;
+        if (!list.length) { listBox.appendChild(empty("ticket", tickets.length ? "No matching tickets" : "No tickets yet", tickets.length ? "Try another search or filter." : "When a customer reports a problem from the shop, it shows up here.")); return; }
+        listBox.appendChild(table([
+          { label: "#", cls: "first", cell: function (t) { return el("span", { class: "muted strong", text: "#" + t.no }); } },
+          { label: "Subject", cell: function (t) { return el("div", { style: "min-width:0" }, [el("div", { class: "strong", text: t.subject }), el("div", { class: "muted small", text: t.messageCount + (t.messageCount === 1 ? " message" : " messages") })]); } },
+          { label: "From", cell: function (t) { return el("div", {}, [el("div", { class: "strong", text: t.name }), el("div", { class: "muted small", text: t.phone || "" })]); } },
+          { label: "Order", cell: function (t) { return t.orderId ? el("span", { class: "chip", text: t.orderId }) : el("span", { class: "muted", text: "—" }); } },
+          { label: "Status", cell: function (t) { return tchip(t.status); } },
+          { label: "Updated", cell: function (t) { return el("span", { class: "muted", text: ago(t.updatedAt) }); } },
+          { cls: "act", label: "Actions", cell: function (t) { return btn("Open", "ghost sm", null, function (e) { e.stopPropagation(); viewTicket(t.id); }); } }
+        ], list.slice((st.page - 1) * PER, st.page * PER), function (t) { viewTicket(t.id); }));
+        listBox.appendChild(pager(list.length, st.page, function (p) { st.page = p; rows(); }));
+      }
+      card.appendChild(el("div", { class: "toolbar" }, [searchBox(st.q, "Search subject, name, phone or order", function (v) { st.q = v; st.page = 1; rows(); })]));
+      card.appendChild(segBox); card.appendChild(listBox);
+      segs(); rows();
+      holder.appendChild(card);
+    }
+  }
+  function viewTicket(id) {
+    function back() { viewTickets(); }
+    function reload() { viewTicket(id); }
+    chrome("tickets", [["Support tickets", back], ["Ticket"]], reload);
+    setBack(back); clear();
+    var holder = el("div", {}, [skeleton(5)]);
+    app.appendChild(holder);
+    api("GET", "/tickets/" + id).then(function (t) { wipe(holder); holder.appendChild(ticketBody(t)); })
+      .catch(function (e) { wipe(holder); holder.appendChild(el("div", { class: "card" }, [empty("alert", "Could not load the ticket", e.message === "not_found" ? "It no longer exists." : e.message)])); });
+    function ticketBody(t) {
+      function show(u) { var i = tickets.map(function (x) { return x.id; }).indexOf(u.id); if (i >= 0) tickets[i] = { id: u.id, no: u.no, createdAt: u.createdAt, updatedAt: u.updatedAt, name: u.name, phone: u.phone, orderId: u.orderId, subject: u.subject, status: u.status, messageCount: u.messages.length }; badge(); wipe(holder); holder.appendChild(ticketBody(u)); window.scrollTo(0, 0); }
+      function setStatus(v) { api("PATCH", "/tickets/" + t.id, { status: v }).then(function (u) { say("Ticket " + (v === "closed" ? "closed" : v === "open" ? "reopened" : "set to pending"), true); show(u); }).catch(function (e) { say("Could not save: " + e.message); }); }
+      var closed = t.status === "closed";
+      var wrap = el("div", {});
+      wrap.appendChild(header("#" + t.no + " · " + t.subject, [t.name, t.phone, "opened " + ago(t.createdAt)].filter(Boolean).join(" · "), [
+        btn("Back", "ghost", "left", back),
+        closed ? btn("Reopen", "ghost", null, function () { setStatus("open"); }) : btn("Close ticket", "", "check", function () { setStatus("closed"); })
+      ]));
+      var thread = el("div", { class: "card" }, [el("div", { class: "ch" }, [el("h2", { text: "Conversation" }), el("div", { class: "sp" }), tchip(t.status)])]);
+      var msgs = el("div", { class: "msgs" });
+      t.messages.forEach(function (m) {
+        msgs.appendChild(el("div", { class: "msg " + (m.author === "staff" ? "staff" : "cust") }, [
+          el("div", { class: "who", text: (m.author === "staff" ? "Support" : m.name) + " · " + when(m.createdAt) }),
+          el("div", { class: "txt", text: m.text })
+        ]));
+      });
+      thread.appendChild(msgs);
+      var text = el("textarea", { maxlength: "2000", placeholder: closed ? "This ticket is closed. Reopen it to reply." : "Write a reply", "aria-label": "Reply", disabled: closed });
+      text.style.minHeight = "96px";
+      var send = btn("Send reply", "", "send", function () {
+        if (!text.value.trim()) { text.focus(); return; }
+        send.disabled = true;
+        api("POST", "/tickets/" + t.id + "/messages", { text: text.value }).then(function (u) { say("Reply sent", true); show(u); })
+          .catch(function (e) { send.disabled = false; say("Could not send: " + ({ message_required: "write a message first" }[e.message] || e.message)); });
+      });
+      send.disabled = closed;
+      text.addEventListener("keydown", function (e) { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") send.click(); });
+      var reply = el("div", { class: "card" }, [el("div", { class: "ch" }, [el("h2", { text: "Reply" })]), text,
+        el("div", { class: "row wrap", style: "margin-top:12px" }, [send, el("span", { class: "muted small", text: "Sending a reply moves an open ticket to Pending (waiting for the customer)." })])]);
+      var tel = t.phone ? el("a", { class: "row", style: "color:inherit;text-decoration:none", href: "tel:" + String(t.phone).replace(/[^0-9+]/g, "") }, [icon("phone", 15), el("span", { text: t.phone })]) : el("span", { class: "muted", text: "No phone number" });
+      var statusSel = select(STATUSES_T.map(function (k) { return [k, TSTAT[k][1]]; }), t.status, function (v) { if (v !== t.status) setStatus(v); }, "Change status");
+      var info = el("div", { class: "card" }, [
+        el("div", { class: "ch" }, [el("h2", { text: "Customer" })]),
+        el("div", { class: "strong", text: t.name }), el("div", { style: "margin:4px 0 14px" }, [tel]),
+        kv("Opened", when(t.createdAt)), kv("Last activity", ago(t.updatedAt)),
+        t.orderId ? kv("Order", el("a", { href: "#", class: "strong", style: "color:#4f46e5;text-decoration:none", text: t.orderId, onclick: function (e) { e.preventDefault(); openOrder(t.orderId); } })) : null,
+        el("div", { style: "margin-top:14px" }, [field("Status", statusSel)])
+      ]);
+      wrap.appendChild(el("div", { class: "cols" }, [el("div", {}, [thread, reply]), el("div", {}, [info])]));
+      return wrap;
+    }
+  }
+  var STATUSES_T = ["open", "pending", "closed"];
+
+  // ---------- stores & domains ----------
+  var DNS_ERR = { not_found: "Not found", private_address: "Private address" };
+  var SSL_ERR = { certificate_not_valid: "Certificate not valid", tls_error: "TLS error", could_not_connect: "Could not connect" };
+  var KIND = { api: "Server", shop: "Shop website", custom: "Custom" };
+  function dayText(n) { return n == null ? "" : n < 0 ? "ended " + (-n) + " d ago" : n === 0 ? "ends today" : n + (n === 1 ? " day left" : " days left"); }
+  function stateChip(state) { return state === "expired" ? chip("cancelled", "Expired") : state === "soon" ? chip("pending", "Ends soon") : null; }
+  function domainWarn(d) {
+    var c = d.check;
+    return d.state === "soon" || d.state === "expired" || !!(c && ((c.dns && !c.dns.ok) || (c.ssl && (c.ssl.state === "soon" || c.ssl.state === "expired" || c.ssl.state === "bad"))));
+  }
+  function viewStores() {
+    chrome("stores", [["Stores & domains"]], function () { viewStores(); });
+    setBack(null); clear();
+    var checkAllBtn = btn("Check all", "ghost", "refresh", function () { checkAll(); });
+    app.appendChild(header("Stores & domains", "The shop, its web addresses, and when each domain and certificate ends.", [checkAllBtn]));
+    var holder = el("div", {}, [skeleton(5)]);
+    app.appendChild(holder);
+    Promise.all([api("GET", "/stores"), api("GET", "/domains")]).then(function (r) { stores = r[0]; domains = r[1]; wipe(holder); build(); })
+      .catch(function (e) { wipe(holder); holder.appendChild(el("div", { class: "card" }, [empty("alert", "Could not load stores and domains", e.message)])); });
+    var kpiBox = el("div", {}), domBox = el("div", {});
+    function kpis() {
+      function kpi(cls, ic, label, value, sub) { return el("div", { class: "card kpi" }, [el("div", { class: "bub " + cls }, [icon(ic, 22)]), el("div", {}, [el("div", { class: "lb", text: label }), el("div", { class: "vl", text: value }), el("div", { class: "sb", text: sub })])]); }
+      var certOk = domains.filter(function (d) { return d.check && d.check.ssl && d.check.ssl.state === "ok"; }).length;
+      var warn = domains.filter(domainWarn).length, unchecked = domains.filter(function (d) { return !d.check; }).length;
+      wipe(kpiBox);
+      kpiBox.appendChild(el("div", { class: "kpis" }, [
+        kpi("v", "bag", "Stores", String(stores.length), stores.filter(function (s) { return s.status === "active"; }).length + " active"),
+        kpi("b", "globe", "Domains", String(domains.length), unchecked ? unchecked + " not checked yet" : "all checked"),
+        kpi("g", "lock", "Certificates OK", String(certOk), "of " + domains.length),
+        kpi(warn ? "r" : "g", warn ? "alert" : "check", "Needs attention", String(warn), warn ? "ends soon or not working" : "all good")
+      ]));
+    }
+    function replaceDomain(u) { domains = domains.map(function (d) { return d.host === u.host ? u : d; }); }
+    function runCheck(d) {
+      return api("POST", "/domains/" + encodeURIComponent(d.host) + "/check").then(function (u) { replaceDomain(u); kpis(); rows(); return u; });
+    }
+    function checkAll() {
+      checkAllBtn.disabled = true; say("Checking " + domains.length + " domain(s)...", true);
+      var chain = Promise.resolve();
+      domains.slice().forEach(function (d) { chain = chain.then(function () { return runCheck(d); }); });
+      chain.then(function () { checkAllBtn.disabled = false; say("Checked", true); }).catch(function (e) { checkAllBtn.disabled = false; say("Check failed: " + e.message); });
+    }
+    function build() {
+      var shopRows = table([
+        { label: "Store", cls: "first", cell: function (s) { return el("div", { class: "cell" }, [el("div", { class: "logo", text: "🛍️" }), el("div", { style: "min-width:0" }, [el("div", { class: "nm", text: s.name }), el("div", { class: "muted small", text: s.server.replace(/^https?:\/\//, "") })])]); } },
+        { label: "Link", cell: function (s) { return /^https?:\/\//.test(s.link) ? el("a", { href: s.link, target: "_blank", rel: "noopener noreferrer", style: "color:#4f46e5;font-weight:700;text-decoration:none", text: s.link.replace(/^https?:\/\//, "") }) : el("span", { class: "muted", text: "—" }); } },
+        { label: "Products", cls: "r", cell: function (s) { return String(s.products); } },
+        { label: "Orders", cls: "r", cell: function (s) { return el("div", {}, [el("span", { text: String(s.orders) }), s.pendingOrders ? el("div", { class: "muted small", text: s.pendingOrders + " pending" }) : null]); } },
+        { label: "Open tickets", cls: "r", cell: function (s) { return String(s.openTickets); } },
+        { label: "Status", cell: function (s) { return chip("paid", "Active"); } }
+      ], stores);
+      var storesCard = el("div", { class: "card flush" }, [el("div", { class: "ch", style: "padding:16px 16px 0" }, [el("h2", { text: "Stores" })]), shopRows]);
+      var input = el("input", { type: "text", placeholder: "www.mystore.com", "aria-label": "Domain to add", autocapitalize: "none", autocomplete: "off", spellcheck: "false" });
+      function add() {
+        if (!input.value.trim()) { input.focus(); return; }
+        addBtn.disabled = true;
+        api("POST", "/domains", { host: input.value }).then(function (d) { domains.push(d); input.value = ""; addBtn.disabled = false; say("Domain added", true); kpis(); rows(); })
+          .catch(function (e) { addBtn.disabled = false; say("Could not add: " + ({ bad_domain: "that is not a valid domain name", already_listed: "it is already in the list", too_many_domains: "too many domains" }[e.message] || e.message)); });
+      }
+      var addBtn = btn("Add domain", "", "plus", add);
+      input.addEventListener("keydown", function (e) { if (e.key === "Enter") add(); });
+      var domCard = el("div", { class: "card flush" }, [
+        el("div", { class: "ch", style: "padding:16px 16px 0" }, [el("h2", { text: "Domains" }), el("span", { class: "sub", text: "DNS, certificate and renewal dates" })]),
+        el("div", { class: "toolbar" }, [el("div", { class: "search" }, [icon("globe", 16), input]), addBtn]),
+        domBox
+      ]);
+      app.appendChild(el("div", {}, [kpiBox, storesCard, domCard]));
+      kpis(); rows();
+    }
+    function rows() {
+      wipe(domBox);
+      domBox.appendChild(table([
+        { label: "Domain", cls: "first", cell: function (d) { return el("div", { style: "min-width:0" }, [el("div", { class: "strong", style: "word-break:break-all", text: d.host }), el("span", { class: "chip" + (d.kind === "custom" ? " confirmed" : ""), text: KIND[d.kind] || d.kind })]); } },
+        { label: "DNS", cell: function (d) {
+          var c = d.check; if (!c) return el("span", { class: "muted", text: "Not checked" });
+          return el("div", {}, [c.dns.ok ? chip("paid", "OK") : chip("cancelled", DNS_ERR[c.dns.error] || "Failed"), c.dns.ips && c.dns.ips.length ? el("div", { class: "muted small", text: c.dns.ips[0] }) : null]);
+        } },
+        { label: "Certificate", cell: function (d) {
+          var c = d.check; if (!c) return el("span", { class: "muted", text: "—" });
+          if (!c.ssl) return el("span", { class: "muted", text: "Not checked" });
+          if (!c.ssl.ok) return chip("cancelled", SSL_ERR[c.ssl.error] || "Failed");
+          return el("div", {}, [el("div", { class: "row", style: "gap:6px" }, [icon("lock", 14), el("span", { class: "strong", style: "white-space:nowrap", text: c.ssl.expires })]), el("div", { class: "muted small", text: dayText(c.ssl.daysLeft) }), stateChip(c.ssl.state)]);
+        } },
+        { label: "Domain ends", cell: function (d) {
+          var date = el("input", { type: "date", value: d.expires || "", "aria-label": "Domain ends: " + d.host, style: "min-height:36px;width:auto;font-size:14px" });
+          date.value = d.expires || "";
+          date.addEventListener("change", function () {
+            api("PUT", "/domains/" + encodeURIComponent(d.host), { expires: date.value }).then(function (u) { replaceDomain(u); say("Date saved", true); kpis(); rows(); })
+              .catch(function (e) { say("Could not save: " + e.message); });
+          });
+          return el("div", {}, [date, d.expires ? el("div", { class: "muted small", text: dayText(d.daysLeft) }) : el("div", { class: "muted small", text: "Not set" }), stateChip(d.state)]);
+        } },
+        { label: "Checked", cell: function (d) { return el("span", { class: "muted", text: d.check ? ago(d.check.t) : "never" }); } },
+        { cls: "act", label: "Actions", cell: function (d) {
+          var run = btn("Check", "ghost sm", "refresh", function () { run.disabled = true; runCheck(d).catch(function (e) { run.disabled = false; say("Check failed: " + e.message); }); });
+          var acts = [run];
+          if (d.removable) acts.push(btn("", "danger ic sm", "trash", function () {
+            ask({ title: "Remove " + d.host + "?", text: "It is only taken off this list. The domain itself is not touched.", ok: "Remove", danger: true }).then(function (yes) {
+              if (!yes) return;
+              api("DELETE", "/domains/" + encodeURIComponent(d.host)).then(function () { domains = domains.filter(function (x) { return x.host !== d.host; }); say("Domain removed", true); kpis(); rows(); }).catch(function (e) { say("Could not remove: " + e.message); });
+            });
+          }, "Remove " + d.host));
+          return el("div", { class: "row", style: "justify-content:flex-end;gap:6px" }, acts);
+        } }
+      ], domains));
+    }
   }
 
   // ---------- start ----------

@@ -11,7 +11,8 @@ The shop's API and admin page. It replaces the old Cloudflare Workers (`api-work
 | `GET /orders/<id>` | the customer's device | the order's status; needs the token from `POST /orders` |
 | `POST /orders/<id>/qr` | the customer's device | a new QR for an unpaid QR / deposit order whose code expired (same order, same amount); needs the token |
 | `POST /invoice`, `GET /invoice/<id>.pdf` | the shop app | temporary invoice PDFs so Telegram can download them (deleted after 1 hour) |
-| `/admin` | admin | the admin page (password): products, pictures, orders, settings |
+| `POST /tickets`, `GET /tickets/<id>` | the shop app | report a problem (only from the shop's own website); read the replies with the ticket's token |
+| `/admin` | admin | the admin page (password): products, pictures, orders, support tickets, stores & domains, settings |
 
 The business rules (the server prices every order itself, cash only within the radius, delivery fee by distance, 50 % deposit, order statuses) are unchanged; they live in `app/logic.py`. Keep `DEPOSIT_PERCENT` there in step with `native/src/data/shop.ts`.
 
@@ -100,9 +101,16 @@ The shop owner gets a Telegram message for each new order (customer, payment met
 
 A failed message never stops an order. The token is a secret: keep it only in `.env`.
 
+## Support tickets
+A customer's problem report (`POST /tickets` with `name`, `message`, optional `phone`, `subject`, `orderId`) appears in the admin under **Support tickets** (and the owner gets a Telegram message if that is set up). Reply there: an answer moves an open ticket to *Pending* (waiting for the customer); *Closed* stays closed until you reopen it. The shop app has no "report a problem" screen yet; the endpoint is ready for it.
+
+## Stores & domains
+The admin page **Stores & domains** shows the shop and its web addresses: the server (`PUBLIC_URL`), the shop websites (`ALLOWED_ORIGINS`) and any domain you add. **Check** reads DNS and the live HTTPS certificate (valid until, days left, "ends soon" within 30 days). The domain's own renewal date cannot be looked up reliably, so type it in from your registrar. Only public addresses are ever contacted.
+
 ## Storage
 - `shop.db` (SQLite): products, settings and orders. Writes are serialized, so two admins saving at once no longer overwrite each other.
 - `images/`: uploaded pictures under a random 128-bit id; a picture is deleted when no product uses it any more.
+- tickets and their messages are in `shop.db` too.
 - `invoices/`: temporary invoice PDFs, deleted one hour after upload.
 
 ## Security

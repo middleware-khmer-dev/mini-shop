@@ -39,6 +39,27 @@ CREATE TABLE IF NOT EXISTS orders (
   qr_expires INTEGER NOT NULL DEFAULT 0  -- when that QR expires (ms since 1970)
 );
 CREATE INDEX IF NOT EXISTS orders_created ON orders (created_at DESC);
+CREATE TABLE IF NOT EXISTS tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,  -- shown as #1000 + id
+  token TEXT NOT NULL,            -- secret the customer's device keeps, needed to read the replies
+  created_at TEXT NOT NULL,       -- ISO time
+  updated_at TEXT NOT NULL,       -- ISO time of the last message or status change
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  order_id TEXT NOT NULL DEFAULT '',  -- the order the customer is writing about (MS123456), or ''
+  subject TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open'  -- open | pending (waiting for the customer) | closed
+);
+CREATE INDEX IF NOT EXISTS tickets_updated ON tickets (updated_at DESC);
+CREATE TABLE IF NOT EXISTS ticket_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id INTEGER NOT NULL,
+  author TEXT NOT NULL,           -- customer | staff
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ticket_messages_ticket ON ticket_messages (ticket_id, id);
 """
 
 IMAGE_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
@@ -103,6 +124,42 @@ class Store:
     def execute(self, sql: str, args: tuple = ()) -> None:
         with self.lock:
             self.db.execute(sql, args)
+
+    # ---- support tickets ----------------------------------------------------------------------
+    def create_ticket(self, *, token: str, now: str, name: str, phone: str, order_id: str, subject: str, message: str) -> int:
+        """A new ticket with its first message (written by the customer), in one transaction."""
+        with self.lock:
+            self.db.execute("BEGIN")
+            try:
+                cur = self.db.execute(
+                    "INSERT INTO tickets (token, created_at, updated_at, name, phone, order_id, subject, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'open')",
+                    (token, now, now, name, phone, order_id, subject),
+                )
+                ticket_id = int(cur.lastrowid or 0)
+                self.db.execute(
+                    "INSERT INTO ticket_messages (ticket_id, author, name, created_at, body) VALUES (?, 'customer', ?, ?, ?)",
+                    (ticket_id, name, now, message),
+                )
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+        return ticket_id
+
+    def add_ticket_message(self, ticket_id: int, *, author: str, name: str, now: str, body: str, status: str | None = None) -> None:
+        """Another message on a ticket; `status` (if given) is the ticket's new status."""
+        with self.lock:
+            self.db.execute("BEGIN")
+            try:
+                self.db.execute("INSERT INTO ticket_messages (ticket_id, author, name, created_at, body) VALUES (?, ?, ?, ?, ?)", (ticket_id, author, name, now, body))
+                if status:
+                    self.db.execute("UPDATE tickets SET updated_at = ?, status = ? WHERE id = ?", (now, status, ticket_id))
+                else:
+                    self.db.execute("UPDATE tickets SET updated_at = ? WHERE id = ?", (now, ticket_id))
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
 
     # ---- pictures -----------------------------------------------------------------------------
     def put_image(self, content_type: str, data: bytes) -> str:

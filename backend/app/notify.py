@@ -36,6 +36,15 @@ def order_message(order_id: str, order: dict, admin_url: str) -> str:
     return "\n".join(lines)[:4000]
 
 
+def ticket_message(number: int, name: str, phone: str, subject: str, order_id: str, admin_url: str) -> str:
+    """Telegram text for a new support ticket (plain text)."""
+    lines = [f"🎫 សំណើជំនួយថ្មី #{number}", f"អតិថិជន: {name}" + (f" · {phone}" if phone else ""), f"ប្រធានបទ: {subject}"]
+    if order_id:
+        lines.append(f"ការកម្ម៉ង់: {order_id}")
+    lines.append(f"Admin: {admin_url}")
+    return "\n".join(lines)[:4000]
+
+
 def send_telegram(token: str, chat_id: str, text: str, timeout: float = 8) -> bool:
     """Send one message; returns False (and logs) instead of raising, an order must never fail because of Telegram."""
     req = urllib.request.Request(
